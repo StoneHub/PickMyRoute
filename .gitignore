@@ -114,3 +114,6 @@ app/debug/
 
 # KSP
 .ksp/
+
+# Claude Code settings for one computer
+.claude/settings.local.json
