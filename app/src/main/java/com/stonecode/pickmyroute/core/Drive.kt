@@ -27,6 +27,12 @@ data class Drive(
     val finish: Place? = null,
     val loop: Boolean = false,
 ) {
+    /** Whether a route made for [other] suits this drive too. Names don't change where it goes. */
+    fun goesLike(other: Drive): Boolean {
+        fun Drive.bare() = Triple(start?.at, roads.map { it.points }, finish?.at) to loop
+        return bare() == other.bare()
+    }
+
     val isEmpty get() = roads.isEmpty() && finish == null
 
     /** Slots a new road in where it adds the least distance. Never changes the order of the others. */

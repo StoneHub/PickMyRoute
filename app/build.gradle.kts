@@ -6,7 +6,6 @@ plugins {
 
 android {
     namespace = "com.stonecode.pickmyroute"
-    ndkVersion = "29.0.14206865" // Strips debug data from the native libraries: 130 MB down to a few.
     compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
@@ -51,8 +50,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.reorderable)
     implementation(libs.maplibre)
-    implementation(libs.valhalla)
-    implementation(libs.valhalla.config) // The router hands these out but does not export them.
 
     testImplementation(libs.junit)
 }

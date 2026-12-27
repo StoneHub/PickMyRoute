@@ -91,8 +91,8 @@ fun DriveOverlay(now: Driving, model: PlanModel, map: MapHandle) {
     }
     LaunchedEffect(now.fix, following, map.ready) {
         val astray = now.progress.astray
-        if (following && map.ready && astray?.road != null && now.fix != null) {
-            map.fit(listOf(now.fix.at, astray.back), topDp = 80, bottomDp = 360)
+        if (following && map.ready && astray != null && (astray.road != null || now.trouble != null) && now.fix != null) {
+            map.fit(listOf(now.fix.at, astray.back), topDp = if (astray.road == null) 200 else 80, bottomDp = 360)
         } else if (following && map.ready) {
             val at = if (now.progress.astray == null) now.route.line.pointAt(now.progress.at) else now.fix?.at
             if (at != null) map.follow(at, headingOf(now), now.fix?.speed ?: 0.0)
@@ -143,6 +143,14 @@ private fun NextTurn(now: Driving, modifier: Modifier) = Card(modifier) {
     val p = now.progress
     val turn = p.turn
     Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Off the line and no way to get a new route: the next turn would be a lie.
+        if (p.astray != null && now.trouble != null) {
+            Column {
+                Text(shownDistance(p.astray.meters), fontSize = 40.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
+                Text("Head for the line on the map", fontSize = 24.sp, lineHeight = 28.sp)
+            }
+            return@Row
+        }
         if (p.arrived || turn == null) {
             Icon(Icons.Rounded.Flag, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
             Text("You've arrived", Modifier.padding(start = 14.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold)

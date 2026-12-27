@@ -83,14 +83,14 @@ class DriveSession(
         val finish = now.route.line.points.last()
         job?.cancel()
         job = scope.launch {
-            _state.update { it?.copy(replanning = true, trouble = null) }
+            _state.update { it?.copy(replanning = true) }
             try {
                 val end = if (goesOn || left.isEmpty()) finish else null
                 val route = planner.plan(fix.at, left, end, fix.bearing.takeIf { fix.speed > 3 && !turnAround })
                 val f = Follower(route)
                 follower = f
                 toldAstray = false
-                _state.update { it?.copy(route = route, progress = f.progress, replanning = false) }
+                _state.update { it?.copy(route = route, progress = f.progress, replanning = false, trouble = null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
