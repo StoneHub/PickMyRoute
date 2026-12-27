@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.stonecode.pickmyroute.App
-import com.stonecode.pickmyroute.DriveService
 import com.stonecode.pickmyroute.core.Box
 import com.stonecode.pickmyroute.core.Drive
 import com.stonecode.pickmyroute.core.LatLon
@@ -241,7 +240,6 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
         val drive = _state.value.drive
         val from = drive.start?.at ?: _state.value.here
         plannedFrom = from
-        val finish = if (drive.loop) from else drive.finish?.at
         if (drive.isEmpty || (drive.roads.isEmpty() && from == null)) {
             _state.update { it.copy(route = null, planning = false, trouble = null) }
             return
@@ -250,7 +248,7 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(planning = true, route = null, trouble = null) }
             delay(250)
             try {
-                val route = withContext(Dispatchers.Default) { app.planner.plan(from, drive.roads, finish) }
+                val route = app.routeFor(drive, from)
                 _state.update { s ->
                     // Roads picked while zoomed out get their names from the route.
                     val named = s.drive.copy(roads = s.drive.roads.map { r -> route.roads.firstOrNull { it.road.id == r.id }?.let { r.copy(name = it.road.name) } ?: r })
@@ -261,43 +259,27 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val kept = withContext(Dispatchers.IO) { app.store.keptRoute(drive) }
-                _state.update { it.copy(route = kept, planning = false, trouble = if (kept == null) e.message ?: "Couldn't find a route" else null) }
+                _state.update { it.copy(planning = false, trouble = e.message ?: "Couldn't find a route") }
             }
         }
     }
 
-    /** Starts driving, from wherever the car is. */
     fun drive() {
         val s = _state.value
         val here = s.here ?: return say("Waiting for GPS")
         val route = s.route ?: return
         viewModelScope.launch {
-            val onIt = withContext(Dispatchers.Default) { route.line.nearest(here).off < 80 }
-            val ready = if (onIt) route else {
-                _state.update { it.copy(planning = true) }
-                try {
-                    val finish = if (s.drive.loop) s.drive.start?.at ?: here else s.drive.finish?.at
-                    withContext(Dispatchers.Default) { app.planner.plan(here, s.drive.roads, finish) }
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    // The line on the map is still good. Guidance picks up once the car reaches it.
-                    say("No route from here right now. Head for the line on the map.")
-                    route
-                } finally {
-                    _state.update { it.copy(planning = false) }
-                }
+            _state.update { it.copy(planning = true) }
+            try {
+                if (!app.drive(s.drive, route, here)) say("No route from here right now. Head for the line on the map.")
+                _state.update { it.copy(selected = null, place = null, drawing = false) }
+            } finally {
+                _state.update { it.copy(planning = false) }
             }
-            _state.update { it.copy(selected = null, place = null, drawing = false) }
-            app.session.start(s.drive, ready)
-            DriveService.start(app)
         }
     }
 
-    fun stopDriving() {
-        app.voice.quiet()
-        app.session.stop()
-    }
+    fun stopDriving() = app.stopDriving()
 
     var muted: Boolean
         get() = app.voice.muted

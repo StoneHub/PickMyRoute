@@ -21,7 +21,7 @@ import com.stonecode.pickmyroute.ui.MapPane
 import com.stonecode.pickmyroute.ui.PickMyRouteTheme
 import com.stonecode.pickmyroute.ui.PlanModel
 import com.stonecode.pickmyroute.ui.PlanOverlay
-import com.stonecode.pickmyroute.ui.headingOf
+import com.stonecode.pickmyroute.ui.drawnWhile
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<PlanModel>()
@@ -57,13 +57,7 @@ class MainActivity : ComponentActivity() {
                         start = plan.drive.start?.at, finish = plan.drive.finish?.at, pin = plan.place?.at, here = plan.here,
                     )
                 } else {
-                    val astray = now.progress.astray
-                    Drawn(
-                        route = now.route,
-                        here = if (astray == null) now.route.line.pointAt(now.progress.at) else now.fix?.at,
-                        heading = headingOf(now),
-                        wayBack = if (astray?.road != null && now.fix != null) listOf(now.fix.at, astray.back) else emptyList(),
-                    )
+                    drawnWhile(now)
                 },
                 onTap = { at ->
                     val view = map.viewFor(at)

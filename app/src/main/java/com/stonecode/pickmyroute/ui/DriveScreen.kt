@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.stonecode.pickmyroute.core.Turn
 import com.stonecode.pickmyroute.core.Driving
 import com.stonecode.pickmyroute.core.shownDistance
 import com.stonecode.pickmyroute.core.shownTime
@@ -63,7 +64,10 @@ import java.time.format.DateTimeFormatter
 /** A road's first name: "Cherohala Skyway / NC 143" is too long to read at 55 mph. */
 fun shortName(name: String) = name.substringBefore(" / ").ifEmpty { "Road" }
 
-private fun turnIcon(type: Int): ImageVector = when (type) {
+/** What's at the turn. The map service words the last one "You have arrived", which is wrong until you're there. */
+fun turnName(turn: Turn) = if (turn.type in 4..6) "The finish" else turn.road?.let(::shortName) ?: turn.text.trimEnd('.')
+
+fun turnIcon(type: Int): ImageVector = when (type) {
     9 -> Icons.Rounded.TurnSlightRight
     10 -> Icons.Rounded.TurnRight
     11 -> Icons.Rounded.TurnSharpRight
@@ -90,13 +94,7 @@ fun DriveOverlay(now: Driving, model: PlanModel, map: MapHandle) {
         seenTouch = map.touched
     }
     LaunchedEffect(now.fix, following, map.ready) {
-        val astray = now.progress.astray
-        if (following && map.ready && astray != null && (astray.road != null || now.trouble != null) && now.fix != null) {
-            map.fit(listOf(now.fix.at, astray.back), topDp = if (astray.road == null) 200 else 80, bottomDp = 360)
-        } else if (following && map.ready) {
-            val at = if (now.progress.astray == null) now.route.line.pointAt(now.progress.at) else now.fix?.at
-            if (at != null) map.follow(at, headingOf(now), now.fix?.speed ?: 0.0)
-        }
+        if (following && map.ready) map.track(now)
     }
 
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(12.dp)) {
@@ -132,6 +130,27 @@ fun DriveOverlay(now: Driving, model: PlanModel, map: MapHandle) {
 fun headingOf(now: Driving): Double =
     if (now.progress.astray == null) now.route.line.bearingAt(now.progress.at + 10, 12.0) else now.fix?.bearing ?: 0.0
 
+fun drawnWhile(now: Driving): Drawn {
+    val astray = now.progress.astray
+    return Drawn(
+        route = now.route,
+        here = if (astray == null) now.route.line.pointAt(now.progress.at) else now.fix?.at,
+        heading = headingOf(now),
+        wayBack = if (astray?.road != null && now.fix != null) listOf(now.fix.at, astray.back) else emptyList(),
+    )
+}
+
+/** Follows the car, or shows it together with the line when there's a way back to find. */
+fun MapHandle.track(now: Driving) {
+    val astray = now.progress.astray
+    val at = if (astray == null) now.route.line.pointAt(now.progress.at) else now.fix?.at ?: return
+    if (astray != null && (astray.road != null || now.trouble != null)) {
+        fit(listOf(at, astray.back), topDp = if (astray.road == null) 200 else 80, bottomDp = 360)
+    } else {
+        follow(at, headingOf(now), now.fix?.speed ?: 0.0)
+    }
+}
+
 @Composable
 private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit) = Surface(
     modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), shadowElevation = 6.dp,
@@ -165,7 +184,7 @@ private fun NextTurn(now: Driving, modifier: Modifier) = Card(modifier) {
         Column(Modifier.padding(start = 14.dp)) {
             Text(shownDistance(p.toTurn), fontSize = 40.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (stay) "Stay on ${shortName(p.current.road.name)}" else turn.road?.let(::shortName) ?: turn.text.trimEnd('.'),
+                if (stay) "Stay on ${shortName(p.current.road.name)}" else turnName(turn),
                 fontSize = 24.sp, lineHeight = 28.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }

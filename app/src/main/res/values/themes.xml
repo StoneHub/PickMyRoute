@@ -1,3 +1,9 @@
 <resources>
     <style name="Theme.PickMyRoute" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Android Auto's button and card colors. -->
+    <style name="CarTheme">
+        <item name="carColorPrimary">#BF4708</item>
+        <item name="carColorPrimaryDark">#8F3506</item>
+    </style>
 </resources>

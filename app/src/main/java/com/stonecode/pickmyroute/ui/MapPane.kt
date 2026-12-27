@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.Rect
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +43,7 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
@@ -89,6 +91,9 @@ class MapHandle {
     internal var width = 0
     internal var height = 0
 
+    /** In the truck: the part of the map its cards leave open, in pixels. */
+    internal var open by mutableStateOf<Rect?>(null)
+
     val ready get() = style != null
     val center: LatLon? get() = map?.cameraPosition?.target?.let { LatLon(it.latitude, it.longitude) }
 
@@ -127,7 +132,8 @@ class MapHandle {
         val m = map ?: return
         val bounds = LatLngBounds.Builder().includes(points.map { LatLng(it.lat, it.lon) }).build()
         fun px(dp: Int) = (dp * density).toInt()
-        val clear = intArrayOf(px(40), px(topDp), px(40), px(bottomDp))
+        val clear = open?.let { intArrayOf(it.left + px(30), it.top + px(30), width - it.right + px(30), height - it.bottom + px(30)) }
+            ?: intArrayOf(px(40), px(topDp), px(40), px(bottomDp))
         val zoom = m.getCameraForLatLngBounds(bounds, clear, 0.0, 0.0)?.zoom ?: return
         val camera = CameraPosition.Builder().target(bounds.center).zoom(minOf(zoom, 16.0)).bearing(0.0).tilt(0.0)
             .padding(clear.map(Int::toDouble).toDoubleArray()).build()
@@ -148,10 +154,11 @@ class MapHandle {
     /** Behind the car, looking ahead, with the car low on the screen. */
     fun follow(at: LatLon, heading: Double, speed: Double) {
         val zoom = (17.2 - speed / 14).coerceIn(15.0, 17.0)
+        val open = open ?: Rect(0, 0, width, height)
         map?.easeCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder().target(LatLng(at.lat, at.lon)).bearing(heading).tilt(50.0).zoom(zoom)
-                    .padding(0.0, height * 0.35, 0.0, 0.0).build(),
+                    .padding(open.left.toDouble(), open.top + open.height() * 0.35, (width - open.right).toDouble(), (height - open.bottom).toDouble()).build(),
             ),
             950, false,
         )
@@ -180,13 +187,15 @@ private fun Feature.toRoadLines(): List<RoadLine> {
 fun MapPane(
     handle: MapHandle,
     drawn: Drawn,
-    onTap: (LatLon) -> Unit,
-    onHold: (LatLon) -> Unit,
     modifier: Modifier = Modifier,
+    dark: Boolean = isSystemInDarkTheme(),
+    /** Draws into the window itself. The truck's screen can't show a map that has a layer of its own. */
+    flat: Boolean = false,
+    onTap: (LatLon) -> Unit = {},
+    onHold: (LatLon) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val view = remember { MapView(context).apply { onCreate(null) } }
+    val view = remember { MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(flat)).apply { onCreate(null) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     handle.density = LocalDensity.current.density
     val taps = remember { arrayOf(onTap, onHold) }
@@ -277,7 +286,7 @@ private fun Style.addDriveLayers(dark: Boolean, density: Float) {
     line("glow", Picked, 18f, 0.3f)
     line("edge", if (dark) Color(0xFF171A1E) else Color.White, 11f)
     line("roads", Picked, 7.5f)
-    line("back", Ink, 5f, dash = arrayOf(0.1f, 2f))
+    line("back", if (dark) Color(0xFFB9A5FF) else Ink, 5f, dash = arrayOf(0.1f, 2f))
 
     fun dot(id: String, fill: Color, ring: Color, radius: Float) {
         addSource(GeoJsonSource(id))
