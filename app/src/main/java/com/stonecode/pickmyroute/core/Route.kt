@@ -1,5 +1,6 @@
 package com.stonecode.pickmyroute.core
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** [type] is Valhalla's maneuver number. */
+@Serializable
 data class Turn(
     val type: Int,
     val at: Double,
@@ -22,6 +24,7 @@ data class Turn(
 )
 
 /** Where a picked road lies on the finished route. [followed] is the share of it the route really drives. */
+@Serializable
 data class RoadSpan(val road: Stretch, val from: Double, val to: Double, val followed: Double)
 
 class Route(val line: Line, val turns: List<Turn>, val roads: List<RoadSpan>) {

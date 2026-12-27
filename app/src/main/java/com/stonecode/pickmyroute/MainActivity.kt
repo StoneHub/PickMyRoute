@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 onTap = { at ->
-                    val view = map.openView()
+                    val view = map.viewFor(at)
                     if (now == null && view != null) model.tap(at, map.roads(), reach = map.metersPerDp() * 22, view = view)
                 },
                 onHold = { if (now == null) model.hold(it) },

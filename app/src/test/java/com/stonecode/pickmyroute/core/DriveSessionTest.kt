@@ -102,4 +102,21 @@ class DriveSessionTest {
         session.skipRoad()
         assertNull(session.state.value)
     }
+
+    @Test fun `with no signal, a drive begun away from its line picks up on reaching it`() {
+        val noSignal = DriveSession(Planner { throw RouteFailed("no signal") }, CoroutineScope(Dispatchers.Unconfined)) { said.add(it) }
+        noSignal.start(drive, route)
+        fun at(p: LatLon) { clock += 5000; noSignal.onFix(Fix(p, 8.0, 15.0, null, clock)) }
+        val join = route.roads[0].from + 9000
+        val on = route.line.pointAt(join)
+        for (i in 10 downTo 1) at(LatLon(on.lat + 0.002 * i, on.lon))
+        assertNotNull(noSignal.state.value!!.trouble)
+        var d = join
+        while (d < join + 500) { at(route.line.pointAt(d)); d += 50 }
+        val now = noSignal.state.value!!
+        assertNull(now.progress.astray)
+        assertNull(now.trouble)
+        assertEquals("skyway", now.progress.current!!.road.id)
+        assertEquals(join + 450, now.progress.at, 100.0)
+    }
 }

@@ -68,7 +68,6 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
     val session get() = app.session
     val driving get() = app.session.state
     val hasGps get() = app.gps.allowed
-    val hasRoadPack get() = app.phoneRouter.ready
 
     init {
         if (!state.value.drive.isEmpty) plan()
@@ -258,10 +257,12 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
                     s.copy(route = route, planning = false, drive = named)
                 }
                 keep()
+                keepRoute()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(planning = false, trouble = e.message ?: "Couldn't find a route") }
+                val kept = withContext(Dispatchers.IO) { app.store.keptRoute(drive) }
+                _state.update { it.copy(route = kept, planning = false, trouble = if (kept == null) e.message ?: "Couldn't find a route" else null) }
             }
         }
     }
@@ -280,7 +281,9 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
                     withContext(Dispatchers.Default) { app.planner.plan(here, s.drive.roads, finish) }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    return@launch say(e.message ?: "Couldn't find a way to the start")
+                    // The line on the map is still good. Guidance picks up once the car reaches it.
+                    say("No route from here right now. Head for the line on the map.")
+                    route
                 } finally {
                     _state.update { it.copy(planning = false) }
                 }
@@ -311,6 +314,7 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
         val drives = _state.value.drives.filterNot { it.id == drive.id } + drive
         _state.update { it.copy(drive = drive, drives = drives) }
         keep()
+        keepRoute()
         val line = _state.value.route?.line
         if (!keepMap || line == null) return say("Saved")
         viewModelScope.launch {
@@ -335,7 +339,10 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
     fun delete(drive: Drive) {
         _state.update { it.copy(drives = it.drives.filterNot { d -> d.id == drive.id }) }
         keep()
-        viewModelScope.launch { app.offlineMap.remove(drive.id) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.store.dropRoute(drive) }
+            app.offlineMap.remove(drive.id)
+        }
     }
 
     private fun keep() {
@@ -344,6 +351,14 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
         if (next == saved) return
         saved = next
         app.store.save(next)
+    }
+
+    /** Only for saved drives: they have to work with no signal. */
+    private fun keepRoute() {
+        val s = _state.value
+        val route = s.route ?: return
+        if (s.drives.none { it.id == s.drive.id && it.goesLike(s.drive) }) return
+        viewModelScope.launch(Dispatchers.IO) { app.store.keepRoute(s.drive, route) }
     }
 
     fun say(text: String?) = _state.update { it.copy(message = text) }

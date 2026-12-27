@@ -5,8 +5,6 @@ import com.stonecode.pickmyroute.core.DriveSession
 import com.stonecode.pickmyroute.core.Planner
 import com.stonecode.pickmyroute.data.Gps
 import com.stonecode.pickmyroute.data.OfflineMap
-import com.stonecode.pickmyroute.data.PhoneRouter
-import com.stonecode.pickmyroute.data.PhoneThenWeb
 import com.stonecode.pickmyroute.data.PlaceSearch
 import com.stonecode.pickmyroute.data.Store
 import com.stonecode.pickmyroute.data.Voice
@@ -30,10 +28,9 @@ class App : Application() {
         }.build()
     }
 
-    val phoneRouter by lazy { PhoneRouter(this, File(getExternalFilesDir(null), "roads.tar")) }
-    val planner by lazy { Planner(PhoneThenWeb(phoneRouter, WebRouter(http))) }
+    val planner by lazy { Planner(WebRouter(http)) }
     val places by lazy { PlaceSearch(http) }
-    val store by lazy { Store(File(filesDir, "drives.json")) }
+    val store by lazy { Store(File(filesDir, "drives.json"), File(filesDir, "routes")) }
     val gps by lazy { Gps(this) }
     val offlineMap by lazy { OfflineMap(this) }
     val voice by lazy { Voice(this) }

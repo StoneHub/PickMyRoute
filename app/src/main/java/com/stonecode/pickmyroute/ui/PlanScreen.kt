@@ -278,7 +278,7 @@ private fun PlaceCard(place: Place, plan: PlanState, model: PlanModel, map: MapH
     }
     if (plan.placeIsRoad) {
         Button(
-            onClick = { map.openView()?.let { model.tap(place.at, map.roads(), reach = map.metersPerDp() * 60, view = it) } },
+            onClick = { map.viewFor(place.at)?.let { model.tap(place.at, map.roads(), reach = map.metersPerDp() * 60, view = it) } },
             Modifier.fillMaxWidth().height(52.dp),
         ) { Text("Pick this road") }
         Text("Zoom out first to pick more of it.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -487,7 +487,7 @@ private fun Drives(plan: PlanState, model: PlanModel, onClose: () -> Unit, onOpe
         }
     }
     Text(
-        if (model.hasRoadPack) "Road pack on this phone: routes work with no signal." else "No road pack: finding routes needs a signal.",
+        "Saved drives work with no signal. Finding a new route needs one.",
         Modifier.padding(horizontal = 24.dp, vertical = 12.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

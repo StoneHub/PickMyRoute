@@ -98,8 +98,11 @@ class MapHandle {
 
     fun ground(o: Offset): LatLon? = map?.projection?.fromScreenLocation(PointF(o.x, o.y))?.let { LatLon(it.latitude, it.longitude) }
 
+    /** How far a road picked at [at] may run: the open part of the map, or the whole screen for a spot outside that. */
+    fun viewFor(at: LatLon): Box? = openView()?.takeIf { at in it } ?: openView(0, 0, 0)
+
     /** The part of the map the driver can see and reach, between the search bar and the sheet. */
-    fun openView(topDp: Int = 90, bottomDp: Int = 230, sideDp: Int = 28): Box? {
+    private fun openView(topDp: Int = 90, bottomDp: Int = 230, sideDp: Int = 28): Box? {
         val corners = listOf(
             Offset(sideDp * density, topDp * density), Offset(width - sideDp * density, topDp * density),
             Offset(sideDp * density, height - bottomDp * density), Offset(width - sideDp * density, height - bottomDp * density),
