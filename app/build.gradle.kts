@@ -50,6 +50,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.reorderable)
     implementation(libs.maplibre)
+    implementation(libs.car)
+    implementation(libs.car.projected)
 
     testImplementation(libs.junit)
 }

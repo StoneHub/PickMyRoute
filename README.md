@@ -17,12 +17,25 @@ An Android app for people who care which road they take. Navigation apps ask whe
 
 No account, no ads, no tracking and no API key. Drives stay on the phone.
 
+## In the truck
+
+| Driving | Off your line |
+|---|---|
+| ![Turn card and the picked road on the truck's screen](docs/truck.jpg) | ![Take me back or Skip this road](docs/truck-off-your-line.jpg) |
+
+Pick roads on the phone before you set off. Android Auto then lists your saved drives and whatever is on the phone's
+map. Tap one, look it over, press **Drive**. The phone and the truck share one drive, so you can start or end it on either.
+
+Android Auto in a real vehicle only shows apps like this one when they came from Google Play. A private test track or
+Internal App Sharing counts. A copy installed straight from a computer runs on the phone and in Google's
+[Desktop Head Unit](https://developer.android.com/training/cars/testing/dhu), but won't show up in the truck.
+
 ## Build
 
 JDK 21 and the Android SDK (platform 37.1).
 
 ```sh
-./gradlew installDebug        # or assembleRelease: 24 MB instead of 90
+./gradlew installDebug        # or assembleRelease, which is far smaller
 ./gradlew testDebugUnitTest lintDebug
 ```
 
@@ -40,7 +53,7 @@ A single point on a road only makes a route touch it. So `core/Planner.kt` puts 
 stretch, facing the way you'll drive it, then measures how much of the stretch the answer covers. If any is
 missing, it adds a point in the gap and asks again. If part of a road can't be driven, the app says so.
 
-`core` is plain Kotlin with no Android in it. `data` talks to the phone and the network. `ui` is Compose.
+`core` is plain Kotlin with no Android in it. `data` talks to the phone and the network. `ui` is Compose. `car` is the truck's screen.
 
 ## What it uses
 

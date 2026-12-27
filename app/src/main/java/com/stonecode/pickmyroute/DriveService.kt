@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import com.stonecode.pickmyroute.ui.turnName
 import com.stonecode.pickmyroute.core.Driving
 import com.stonecode.pickmyroute.core.shownDistance
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +56,7 @@ class DriveService : Service() {
             .setContentTitle(
                 when {
                     p?.astray?.road != null -> "Off your line"
-                    p?.turn != null -> p.turn.text
+                    p?.turn != null -> if (p.turn.type in 4..6) turnName(p.turn) else p.turn.text
                     else -> "Driving"
                 },
             )
