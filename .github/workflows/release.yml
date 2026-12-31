@@ -1,0 +1,24 @@
+# Tag a commit vX.Y.Z (matching versionName in app/build.gradle.kts, with a
+# higher versionCode) to publish a signed APK as a GitHub release. Run it by
+# hand on a branch for a dry run. The shared workflow lives in StoneHub/fdroid.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  # Dry run (build, sign, check; no release) whenever the release setup changes.
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: StoneHub/fdroid/.github/workflows/android-release.yml@main
+    with:
+      cert-sha256: 877d7984cd99b16e67c2aa1f12251d718b044da76e5096bd601024c3fbbfdcce
+      java-version: "21"
+      asset-name: pickmyroute
+    secrets: inherit

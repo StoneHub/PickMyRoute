@@ -1,0 +1,9 @@
+Navigation apps ask where you're going. PickMyRoute asks which roads you want to drive, then builds the route around them and never swaps them out behind your back.
+
+- Tap a road and drag its ends to choose the exact stretch, or draw along several roads with a finger.
+- Drag picked roads into order; connecting links are planned automatically.
+- Turn-by-turn voice navigation: leave a connecting link and it quietly reroutes; leave a picked road and it asks whether to take you back or skip that road.
+- Save drives with their map and finished route for places with no signal.
+- Works on the phone and with Android Auto (note: in-vehicle Android Auto requires Google Play installation).
+
+No account, no ads, no tracking, and no API key. Drives stay on the phone.
