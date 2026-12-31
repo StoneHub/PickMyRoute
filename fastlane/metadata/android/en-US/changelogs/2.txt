@@ -1,0 +1,1 @@
+Saved drives now open immediately from disk with no signal, with dead-zone replanning backoff, shared GPS tracking across phone and Android Auto, resilient offline map downloads, and recovery notices if saved drive data is unreadable.
