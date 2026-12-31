@@ -41,6 +41,7 @@ import com.stonecode.pickmyroute.core.Drive
 import com.stonecode.pickmyroute.core.Driving
 import com.stonecode.pickmyroute.core.METERS_PER_MILE
 import com.stonecode.pickmyroute.core.Route
+import com.stonecode.pickmyroute.core.meters
 import com.stonecode.pickmyroute.core.shownDistance
 import com.stonecode.pickmyroute.core.shownTime
 import com.stonecode.pickmyroute.ui.shortName
@@ -65,6 +66,8 @@ private fun Drive.title() = name.ifEmpty { roads.take(2).joinToString(" and ") {
 
 /** Saved drives, and whatever is on the phone's map. Picking roads is for the phone, before you set off. */
 class DrivesScreen(private val car: CarSession) : Screen(car.carContext) {
+    private var notifiedUnreadable = false
+
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
@@ -80,7 +83,12 @@ class DrivesScreen(private val car: CarSession) : Screen(car.carContext) {
     private fun header() = Header.Builder().setTitle("PickMyRoute").setStartHeaderAction(Action.APP_ICON).build()
 
     private fun drives(): ListTemplate {
-        val saved = car.app.store.load()
+        val loaded = car.app.store.loadResult()
+        if (loaded.unreadableBackup != null && !notifiedUnreadable) {
+            notifiedUnreadable = true
+            CarToast.makeText(carContext, "Couldn't read saved drives. Kept backup on phone.", CarToast.LENGTH_LONG).show()
+        }
+        val saved = loaded.saved
         val onPhone = saved.draft?.takeIf { d -> !d.isEmpty && saved.drives.none { it.id == d.id } }
         val most = carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
         val list = ItemList.Builder().setNoItemsMessage("Pick some roads on your phone first. They'll show up here.")
@@ -161,11 +169,18 @@ class LookScreen(private val car: CarSession, private val drive: Drive) : Screen
     }
 
     private fun refreshFromHereIfNeeded(kept: Route) {
-        if (drive.start != null || !car.app.network.online) return
+        if (!car.app.network.online) return
+        val needsMissedRefresh = kept.missed.isNotEmpty()
+        if (drive.start != null && !needsMissedRefresh) return
         refreshJob?.cancel()
         refreshJob = lifecycleScope.launch {
-            val here = car.here.value ?: withTimeoutOrNull(8000) { car.here.filterNotNull().first() } ?: return@launch
-            if (kept.line.nearest(here).off < 80) return@launch
+            val here = if (drive.start == null) {
+                car.here.value ?: withTimeoutOrNull(8000) { car.here.filterNotNull().first() }
+            } else {
+                null
+            }
+            val nearStart = here != null && kept.line.points.firstOrNull()?.let { meters(it, here) < 80 } == true
+            if (!needsMissedRefresh && (here == null || nearStart)) return@launch
             val fresh = car.app.freshRoute(drive, here) ?: return@launch
             if (driveJob?.isActive == true) return@launch
             route = fresh

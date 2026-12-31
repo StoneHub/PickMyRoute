@@ -48,9 +48,11 @@ class DataTest {
         val intervals = mutableListOf<Long>()
         var activeListeners = 0
         var emit: ((Fix) -> Unit)? = null
+        var now = 4000L
         val mux = FixMultiplexer(
             allowed = { true },
             lastKnown = { null },
+            nowMillis = { now },
             register = { everyMillis, onFix ->
                 intervals += everyMillis
                 activeListeners++
@@ -87,14 +89,15 @@ class DataTest {
         assertEquals("unregisters when last collector leaves", 0, activeListeners)
     }
 
-    @Test fun `offline map surfaces terminal errors and bounds connection retries`() {
-        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_NOT_FOUND, "404", 0, isOnline = true))
-        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_SERVER, "500", 0, isOnline = true))
-        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_OTHER, "disk full", 0, isOnline = true))
-        assertNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "timeout", 1, isOnline = true))
-        assertNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "timeout", 2, isOnline = true))
-        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "timeout", 3, isOnline = true))
-        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "offline", 1, isOnline = false))
+    @Test fun `offline map ignores 404, allows retryable errors until stall timeout, and fails on terminal errors`() {
+        assertNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_NOT_FOUND, "404", 60_000L, isOnline = true))
+        assertNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_SERVER, "503", 10_000L, isOnline = true))
+        assertNull(OfflineMap.offlineErrorMessage(OfflineMap.REASON_RATE_LIMIT, "429", 10_000L, isOnline = true))
+        assertNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "timeout", 10_000L, isOnline = true))
+        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_SERVER, "503", OfflineMap.STALL_TIMEOUT_MILLIS, isOnline = true))
+        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "timeout", OfflineMap.STALL_TIMEOUT_MILLIS, isOnline = true))
+        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "offline", 0L, isOnline = false))
+        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_OTHER, "disk full", 0L, isOnline = true))
     }
 
     @Test fun `a saved drive keeps its route until the drive changes`() {

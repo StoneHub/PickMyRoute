@@ -3,6 +3,8 @@ package com.stonecode.pickmyroute.core
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +35,7 @@ class DriveSession(
 ) {
     private val _state = MutableStateFlow<Driving?>(null)
     val state: StateFlow<Driving?> = _state.asStateFlow()
+    private val retryLock = Any()
     @Volatile private var follower: Follower? = null
     private var job: Job? = null
     private var lastTry = 0L
@@ -44,9 +47,11 @@ class DriveSession(
         job?.cancel()
         val f = Follower(route)
         follower = f
-        lastTry = 0L
-        consecutiveFailures = 0
-        wasOffline = false
+        synchronized(retryLock) {
+            lastTry = 0L
+            consecutiveFailures = 0
+            wasOffline = false
+        }
         toldAstray = false
         _state.value = Driving(drive, route, f.progress)
     }
@@ -54,9 +59,11 @@ class DriveSession(
     fun stop() {
         job?.cancel()
         follower = null
-        lastTry = 0L
-        consecutiveFailures = 0
-        wasOffline = false
+        synchronized(retryLock) {
+            lastTry = 0L
+            consecutiveFailures = 0
+            wasOffline = false
+        }
         _state.value = null
     }
 
@@ -67,27 +74,32 @@ class DriveSession(
         val astray = f.progress.astray
         if (astray == null) {
             toldAstray = false
-            lastTry = 0L
-            consecutiveFailures = 0
-            wasOffline = false
+            synchronized(retryLock) {
+                lastTry = 0L
+                consecutiveFailures = 0
+                wasOffline = false
+            }
             words?.let(say)
         } else if (astray.road != null) {
             if (!toldAstray) say("You're off ${astray.road.name}.")
             toldAstray = true
         } else if (job?.isActive != true) {
             if (!online()) {
-                wasOffline = true
+                synchronized(retryLock) { wasOffline = true }
                 _state.update { it?.copy(trouble = it.trouble ?: NO_SIGNAL_MESSAGE) }
                 return
             }
-            val recoveredSignal = wasOffline
-            if (recoveredSignal) {
-                wasOffline = false
-                consecutiveFailures = 0
+            val shouldReplan = synchronized(retryLock) {
+                val recoveredSignal = wasOffline
+                if (recoveredSignal) {
+                    wasOffline = false
+                    consecutiveFailures = 0
+                }
+                val waitMillis = retryDelayMillis(consecutiveFailures)
+                val readyAfterRecovery = recoveredSignal && (lastTry == 0L || fix.millis - lastTry >= RETRY_MILLIS)
+                readyAfterRecovery || fix.millis - lastTry > waitMillis
             }
-            val waitMillis = retryDelayMillis(consecutiveFailures)
-            val readyAfterRecovery = recoveredSignal && (lastTry == 0L || fix.millis - lastTry >= RETRY_MILLIS)
-            if (readyAfterRecovery || fix.millis - lastTry > waitMillis) {
+            if (shouldReplan) {
                 replan(keepCurrent = true)
             }
         }
@@ -95,13 +107,13 @@ class DriveSession(
 
     /** Back to the picked road. No heading, because the way back is usually behind you. */
     fun takeMeBack() {
-        consecutiveFailures = 0
+        synchronized(retryLock) { consecutiveFailures = 0 }
         replan(keepCurrent = true, turnAround = true)
     }
 
     /** Drop the road we left, or the next one, and carry on with the rest. */
     fun skipRoad() {
-        consecutiveFailures = 0
+        synchronized(retryLock) { consecutiveFailures = 0 }
         replan(keepCurrent = false)
     }
 
@@ -113,11 +125,11 @@ class DriveSession(
         // Skipped the last road and there was nowhere else to be.
         if (left.isEmpty() && !goesOn && !keepCurrent) return stop()
         if (!online()) {
-            wasOffline = true
+            synchronized(retryLock) { wasOffline = true }
             _state.update { it?.copy(replanning = false, trouble = NO_SIGNAL_MESSAGE) }
             return
         }
-        lastTry = fix.millis
+        synchronized(retryLock) { lastTry = fix.millis }
         val finish = now.route.line.points.last()
         job?.cancel()
         job = scope.launch {
@@ -125,16 +137,20 @@ class DriveSession(
             try {
                 val end = if (goesOn || left.isEmpty()) finish else null
                 val route = planner.plan(fix.at, left, end, fix.bearing.takeIf { fix.speed > 3 && !turnAround })
+                currentCoroutineContext().ensureActive()
                 val f = Follower(route)
                 follower = f
                 toldAstray = false
-                consecutiveFailures = 0
-                wasOffline = false
+                synchronized(retryLock) {
+                    consecutiveFailures = 0
+                    wasOffline = false
+                }
                 _state.update { it?.copy(route = route, progress = f.progress, replanning = false, trouble = null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                consecutiveFailures++
+                currentCoroutineContext().ensureActive()
+                synchronized(retryLock) { consecutiveFailures++ }
                 _state.update { it?.copy(replanning = false, trouble = e.message ?: "Couldn't find a way") }
             }
         }
@@ -142,12 +158,12 @@ class DriveSession(
 
     companion object {
         internal const val RETRY_MILLIS = 15_000L
-        internal const val MAX_RETRY_MILLIS = 300_000L
+        internal const val MAX_RETRY_MILLIS = 60_000L
         internal const val NO_SIGNAL_MESSAGE = "Finding a new route needs a signal"
 
-        /** Exponential backoff (15 s -> 30 s -> 60 s -> 120 s -> 300 s cap) for dead-zone replans. */
+        /** Exponential backoff (15 s -> 30 s -> 60 s cap) for dead-zone replans. */
         internal fun retryDelayMillis(consecutiveFailures: Int): Long {
-            val shift = consecutiveFailures.coerceIn(0, 5)
+            val shift = consecutiveFailures.coerceIn(0, 3)
             return minOf(RETRY_MILLIS shl shift, MAX_RETRY_MILLIS)
         }
 

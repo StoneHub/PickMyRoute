@@ -6,6 +6,7 @@ import com.stonecode.pickmyroute.core.DriveSession
 import com.stonecode.pickmyroute.core.LatLon
 import com.stonecode.pickmyroute.core.Planner
 import com.stonecode.pickmyroute.core.Route
+import com.stonecode.pickmyroute.core.meters
 import com.stonecode.pickmyroute.data.Gps
 import com.stonecode.pickmyroute.data.Network
 import com.stonecode.pickmyroute.data.OfflineMap
@@ -49,7 +50,7 @@ class App : Application() {
     val places by lazy { PlaceSearch(http) }
     val store by lazy { Store(File(filesDir, "drives.json"), File(filesDir, "routes")) }
     val gps by lazy { Gps(this) }
-    val offlineMap by lazy { OfflineMap(this) { network.online } }
+    val offlineMap by lazy { OfflineMap(this, online = { network.online }) }
     val voice by lazy { Voice(this) }
     val session by lazy {
         DriveSession(planner, CoroutineScope(SupervisorJob() + Dispatchers.Default), online = { network.online }) { voice.say(it) }
@@ -93,7 +94,12 @@ class App : Application() {
     /** Starts driving, from wherever the car is. False if there's no route to the line from here, so the driver has to find it. */
     suspend fun drive(drive: Drive, route: Route, here: LatLon): Boolean {
         val fresh = withContext(Dispatchers.Default) {
-            if (route.line.nearest(here).off < 80) return@withContext route
+            val alreadyAligned = if (drive.start == null) {
+                route.line.points.firstOrNull()?.let { meters(it, here) < 80 } == true
+            } else {
+                route.line.nearest(here).off < 80
+            }
+            if (alreadyAligned) return@withContext route
             if (!network.online) return@withContext null
             try {
                 withTimeoutOrNull(JOIN_TIMEOUT_MILLIS) {

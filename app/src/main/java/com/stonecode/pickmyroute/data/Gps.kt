@@ -8,9 +8,11 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
+import android.os.SystemClock
 import com.stonecode.pickmyroute.core.Fix
 import com.stonecode.pickmyroute.core.LatLon
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
@@ -23,33 +25,42 @@ import kotlinx.coroutines.flow.flow
 internal class FixMultiplexer(
     private val allowed: () -> Boolean,
     private val lastKnown: () -> Fix?,
+    private val nowMillis: () -> Long = { SystemClock.elapsedRealtime() },
     private val register: (everyMillis: Long, onFix: (Fix) -> Unit) -> () -> Unit,
 ) {
     private val lock = Any()
     private val requests = LinkedHashMap<Any, Long>()
     private var currentInterval: Long? = null
     private var unregister: (() -> Unit)? = null
-    private val shared = MutableSharedFlow<Fix>(replay = 1, extraBufferCapacity = 16)
+    private val shared = MutableSharedFlow<Fix>(
+        replay = 1,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 
     fun fixes(everyMillis: Long): Flow<Fix> = flow {
         if (!allowed()) return@flow
         val token = Any()
         var lastEmittedMillis = Long.MIN_VALUE
-        synchronized(lock) {
-            val wasEmpty = requests.isEmpty()
-            requests[token] = everyMillis
-            if (wasEmpty) {
-                val seed = lastKnown()
-                val latest = shared.replayCache.lastOrNull()
-                if (seed != null && (latest == null || seed.millis > latest.millis)) {
-                    shared.tryEmit(seed)
-                }
-            }
-            reconcileLocked()
-        }
+        val minSpacing = (everyMillis - everyMillis / 4).coerceAtLeast(0L)
         try {
+            synchronized(lock) {
+                val wasEmpty = requests.isEmpty()
+                requests[token] = everyMillis
+                if (wasEmpty) {
+                    val seed = lastKnown()
+                    val latest = shared.replayCache.lastOrNull()
+                    if (seed != null && (latest == null || seed.millis > latest.millis)) {
+                        shared.tryEmit(seed)
+                    }
+                }
+                reconcileLocked()
+            }
             shared.collect { fix ->
-                if (lastEmittedMillis == Long.MIN_VALUE || fix.millis - lastEmittedMillis >= everyMillis - 100) {
+                if (lastEmittedMillis == Long.MIN_VALUE && nowMillis() - fix.millis > MAX_REPLAY_AGE_MILLIS) {
+                    return@collect
+                }
+                if (lastEmittedMillis == Long.MIN_VALUE || fix.millis - lastEmittedMillis >= minSpacing) {
                     lastEmittedMillis = fix.millis
                     emit(fix)
                 }
@@ -69,11 +80,16 @@ internal class FixMultiplexer(
         unregister = null
         currentInterval = null
         if (target != null) {
+            val handle = register(target) { fix -> shared.tryEmit(fix) }
             currentInterval = target
-            unregister = register(target) { fix -> shared.tryEmit(fix) }
+            unregister = handle
         } else {
             shared.resetReplayCache()
         }
+    }
+
+    private companion object {
+        const val MAX_REPLAY_AGE_MILLIS = 120_000L
     }
 }
 

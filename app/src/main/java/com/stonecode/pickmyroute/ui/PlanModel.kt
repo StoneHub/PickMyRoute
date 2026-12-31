@@ -59,6 +59,7 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
     private val undo = ArrayDeque<Drive>()
     private var planJob: Job? = null
     private var refreshJob: Job? = null
+    private var driveJob: Job? = null
     private var plannedFrom: LatLon? = null
     private var searchJob: Job? = null
     private var gpsJob: Job? = null
@@ -255,14 +256,20 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(route = null, planning = false, trouble = null) }
             return
         }
+        // Clear any stale route from a previous drive before the async disk/network lookup runs.
+        _state.update { it.copy(route = null, trouble = null) }
         planJob = viewModelScope.launch {
             if (!forceFresh) {
                 val kept = app.keptRoute(drive)
                 if (kept != null) {
                     applyRoute(kept, saveRoute = false)
-                    if (drive.start == null && from != null && kept.line.nearest(from).off >= 80 && app.network.online) {
+                    val nearStart = from != null && kept.line.points.firstOrNull()?.let { meters(it, from) < 80 } == true
+                    val shouldRefresh = app.network.online &&
+                        (kept.missed.isNotEmpty() || (drive.start == null && from != null && !nearStart))
+                    if (shouldRefresh) {
                         refreshJob = viewModelScope.launch {
                             val fresh = app.freshRoute(drive, from) ?: return@launch
+                            if (driveJob?.isActive == true) return@launch
                             if (_state.value.drive.goesLike(drive)) applyRoute(fresh, saveRoute = true)
                         }
                     }
@@ -293,10 +300,13 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun drive() {
+        if (driveJob?.isActive == true) return
         val s = _state.value
         val here = s.here ?: return say("Waiting for GPS")
         val route = s.route ?: return
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        planJob?.cancel()
+        driveJob = viewModelScope.launch {
             _state.update { it.copy(planning = true) }
             try {
                 if (!app.drive(s.drive, route, here)) say("No route from here right now. Head for the line on the map.")

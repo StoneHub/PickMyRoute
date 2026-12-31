@@ -159,8 +159,7 @@ class DriveSessionTest {
         assertEquals(15_000L, DriveSession.retryDelayMillis(0))
         assertEquals(30_000L, DriveSession.retryDelayMillis(1))
         assertEquals(60_000L, DriveSession.retryDelayMillis(2))
-        assertEquals(120_000L, DriveSession.retryDelayMillis(3))
-        assertEquals(240_000L, DriveSession.retryDelayMillis(4))
-        assertEquals(300_000L, DriveSession.retryDelayMillis(5))
+        assertEquals(60_000L, DriveSession.retryDelayMillis(3))
+        assertEquals(60_000L, DriveSession.retryDelayMillis(4))
     }
 }
