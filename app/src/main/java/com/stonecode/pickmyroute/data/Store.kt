@@ -7,6 +7,8 @@ import com.stonecode.pickmyroute.core.RoadSpan
 import com.stonecode.pickmyroute.core.Route
 import com.stonecode.pickmyroute.core.Turn
 import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -14,19 +16,31 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class Saved(val draft: Drive? = null, val drives: List<Drive> = emptyList())
 
+data class LoadResult(val saved: Saved, val unreadableBackup: File? = null)
+
 /** A saved drive's finished route, so it can be driven with no signal. */
 @Serializable
 private data class KeptRoute(val drive: Drive, val points: List<LatLon>, val turns: List<Turn>, val roads: List<RoadSpan>)
 
 class Store(private val file: File, private val routes: File) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val writeLock = Any()
 
-    fun load(): Saved = if (!file.exists()) Saved() else runCatching { json.decodeFromString<Saved>(file.readText()) }
-        .getOrElse {
-            // Don't overwrite drives we couldn't read.
-            file.copyTo(File(file.path + ".unreadable"), overwrite = true)
-            Saved()
+    fun loadResult(): LoadResult = if (!file.exists()) LoadResult(Saved()) else runCatching {
+        LoadResult(json.decodeFromString<Saved>(file.readText()))
+    }.getOrElse {
+        // Don't overwrite drives we couldn't read; keep a backup and tell the UI.
+        val defaultBackup = File(file.path + ".unreadable")
+        val backup = if (!defaultBackup.exists() || defaultBackup.readText() == file.readText()) {
+            defaultBackup
+        } else {
+            File(file.path + ".unreadable." + System.currentTimeMillis())
         }
+        file.copyTo(backup, overwrite = true)
+        LoadResult(Saved(), unreadableBackup = backup)
+    }
+
+    fun load(): Saved = loadResult().saved
 
     fun save(saved: Saved) = write(file, json.encodeToString(Saved.serializer(), saved))
 
@@ -40,14 +54,22 @@ class Store(private val file: File, private val routes: File) {
         ?.takeIf { it.drive.goesLike(drive) }?.let { Route(Line(it.points), it.turns, it.roads) }
 
     fun dropRoute(drive: Drive) {
-        routeFile(drive).delete()
+        synchronized(writeLock) { routeFile(drive).delete() }
     }
 
     private fun routeFile(drive: Drive) = File(routes, drive.id + ".json")
 
-    private fun write(to: File, text: String) {
-        val next = File(to.path + ".new")
-        next.writeText(text)
-        check(next.renameTo(to)) { "Couldn't save drives" }
+    private fun write(to: File, text: String) = synchronized(writeLock) {
+        to.parentFile?.mkdirs()
+        val next = File(to.parentFile, ".${to.name}.${UUID.randomUUID()}.new")
+        try {
+            FileOutputStream(next).use { stream ->
+                stream.write(text.toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            check(next.renameTo(to)) { "Couldn't save drives" }
+        } finally {
+            if (next.exists()) next.delete()
+        }
     }
 }

@@ -119,4 +119,47 @@ class DriveSessionTest {
         assertEquals("skyway", now.progress.current!!.road.id)
         assertEquals(join + 450, now.progress.at, 100.0)
     }
+
+    @Test fun `dead zone replans back off exponentially and skip network when offline`() {
+        var attempts = 0
+        var isOnline = false
+        val failingSession = DriveSession(
+            planner = Planner {
+                attempts++
+                throw RouteFailed("no signal")
+            },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            online = { isOnline },
+        ) { said.add(it) }
+        failingSession.start(drive, route)
+        val astrayPoint = LatLon(route.line.points.first().lat + 0.02, route.line.points.first().lon)
+        var t = 0L
+        fun tick(stepMillis: Long) {
+            t += stepMillis
+            failingSession.onFix(Fix(astrayPoint, 8.0, 15.0, null, t))
+        }
+
+        // Offline: surfaces message without ever hitting the router.
+        repeat(4) { tick(10_000) }
+        assertEquals(0, attempts)
+        assertEquals(DriveSession.NO_SIGNAL_MESSAGE, failingSession.state.value!!.trouble)
+
+        // Signal returns: tries immediately, then backs off 30s -> 60s -> 120s.
+        isOnline = true
+        tick(1_000)
+        assertEquals(1, attempts)
+        tick(20_000)
+        assertEquals("should not retry before 30 s backoff", 1, attempts)
+        tick(15_000)
+        assertEquals("should retry after 30 s backoff", 2, attempts)
+        tick(45_000)
+        assertEquals("should not retry before 60 s backoff", 2, attempts)
+        tick(20_000)
+        assertEquals("should retry after 60 s backoff", 3, attempts)
+        assertEquals(15_000L, DriveSession.retryDelayMillis(0))
+        assertEquals(30_000L, DriveSession.retryDelayMillis(1))
+        assertEquals(60_000L, DriveSession.retryDelayMillis(2))
+        assertEquals(60_000L, DriveSession.retryDelayMillis(3))
+        assertEquals(60_000L, DriveSession.retryDelayMillis(4))
+    }
 }

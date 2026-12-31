@@ -54,15 +54,26 @@ data class PlanState(
 
 class PlanModel(application: Application) : AndroidViewModel(application) {
     private val app = application as App
-    private var saved = app.store.load()
+    private val initialLoad = app.store.loadResult()
+    private var saved = initialLoad.saved
     private val undo = ArrayDeque<Drive>()
     private var planJob: Job? = null
+    private var refreshJob: Job? = null
+    private var driveJob: Job? = null
     private var plannedFrom: LatLon? = null
     private var searchJob: Job? = null
     private var gpsJob: Job? = null
     private var dragJob: Job? = null
 
-    private val _state = MutableStateFlow(PlanState(saved.draft ?: newDrive(), saved.drives))
+    private val _state = MutableStateFlow(
+        PlanState(
+            drive = saved.draft ?: newDrive(),
+            drives = saved.drives,
+            message = initialLoad.unreadableBackup?.let {
+                "Couldn't read saved drives. A backup was kept in ${it.name}."
+            },
+        ),
+    )
     val state: StateFlow<PlanState> = _state.asStateFlow()
     val session get() = app.session
     val driving get() = app.session.state
@@ -233,10 +244,11 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
 
     // Routes
 
-    fun tryAgain() = plan()
+    fun tryAgain() = plan(forceFresh = true)
 
-    private fun plan() {
+    private fun plan(forceFresh: Boolean = false) {
         planJob?.cancel()
+        refreshJob?.cancel()
         val drive = _state.value.drive
         val from = drive.start?.at ?: _state.value.here
         plannedFrom = from
@@ -244,18 +256,31 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(route = null, planning = false, trouble = null) }
             return
         }
+        // Clear any stale route from a previous drive before the async disk/network lookup runs.
+        _state.update { it.copy(route = null, trouble = null) }
         planJob = viewModelScope.launch {
+            if (!forceFresh) {
+                val kept = app.keptRoute(drive)
+                if (kept != null) {
+                    applyRoute(kept, saveRoute = false)
+                    val nearStart = from != null && kept.line.points.firstOrNull()?.let { meters(it, from) < 80 } == true
+                    val shouldRefresh = app.network.online &&
+                        (kept.missed.isNotEmpty() || (drive.start == null && from != null && !nearStart))
+                    if (shouldRefresh) {
+                        refreshJob = viewModelScope.launch {
+                            val fresh = app.freshRoute(drive, from) ?: return@launch
+                            if (driveJob?.isActive == true) return@launch
+                            if (_state.value.drive.goesLike(drive)) applyRoute(fresh, saveRoute = true)
+                        }
+                    }
+                    return@launch
+                }
+            }
             _state.update { it.copy(planning = true, route = null, trouble = null) }
             delay(250)
             try {
-                val route = app.routeFor(drive, from)
-                _state.update { s ->
-                    // Roads picked while zoomed out get their names from the route.
-                    val named = s.drive.copy(roads = s.drive.roads.map { r -> route.roads.firstOrNull { it.road.id == r.id }?.let { r.copy(name = it.road.name) } ?: r })
-                    s.copy(route = route, planning = false, drive = named)
-                }
-                keep()
-                keepRoute()
+                val route = app.routeFor(drive, from, preferKept = !forceFresh)
+                applyRoute(route, saveRoute = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -264,11 +289,24 @@ class PlanModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun applyRoute(route: Route, saveRoute: Boolean) {
+        _state.update { s ->
+            // Roads picked while zoomed out get their names from the route.
+            val named = s.drive.copy(roads = s.drive.roads.map { r -> route.roads.firstOrNull { it.road.id == r.id }?.let { r.copy(name = it.road.name) } ?: r })
+            s.copy(route = route, planning = false, trouble = null, drive = named)
+        }
+        keep()
+        if (saveRoute) keepRoute()
+    }
+
     fun drive() {
+        if (driveJob?.isActive == true) return
         val s = _state.value
         val here = s.here ?: return say("Waiting for GPS")
         val route = s.route ?: return
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        planJob?.cancel()
+        driveJob = viewModelScope.launch {
             _state.update { it.copy(planning = true) }
             try {
                 if (!app.drive(s.drive, route, here)) say("No route from here right now. Head for the line on the map.")

@@ -1,6 +1,7 @@
 package com.stonecode.pickmyroute.data
 
 import com.stonecode.pickmyroute.core.Drive
+import com.stonecode.pickmyroute.core.Fix
 import com.stonecode.pickmyroute.core.LatLon
 import com.stonecode.pickmyroute.core.Place
 import com.stonecode.pickmyroute.core.Planner
@@ -9,13 +10,17 @@ import com.stonecode.pickmyroute.core.RecordedRouter
 import com.stonecode.pickmyroute.core.Roads
 import com.stonecode.pickmyroute.core.Stretch
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.maplibre.android.offline.OfflineRegionError
 
 class DataTest {
     @get:Rule val folder = TemporaryFolder()
@@ -31,9 +36,68 @@ class DataTest {
 
     @Test fun `a file that can't be read is kept, not overwritten`() {
         val file = File(folder.root, "drives.json").apply { writeText("{broken") }
-        assertEquals(Saved(), store(file).load())
+        val result = store(file).loadResult()
+        assertEquals(Saved(), result.saved)
+        assertNotNull(result.unreadableBackup)
+        assertEquals("drives.json.unreadable", result.unreadableBackup!!.name)
         store(file).save(Saved())
         assertEquals("{broken", File(folder.root, "drives.json.unreadable").readText())
+    }
+
+    @Test fun `gps multiplexer keeps one OS listener at fastest interval and cleans up`() = runBlocking {
+        val intervals = mutableListOf<Long>()
+        var activeListeners = 0
+        var emit: ((Fix) -> Unit)? = null
+        var now = 4000L
+        val mux = FixMultiplexer(
+            allowed = { true },
+            lastKnown = { null },
+            nowMillis = { now },
+            register = { everyMillis, onFix ->
+                intervals += everyMillis
+                activeListeners++
+                emit = onFix
+                ({
+                    activeListeners--
+                    if (emit === onFix) emit = null
+                })
+            },
+        )
+        val slowReceived = mutableListOf<Fix>()
+        val fastReceived = mutableListOf<Fix>()
+        val slowJob = launch(Dispatchers.Unconfined) { mux.fixes(3000).collect { slowReceived += it } }
+        assertEquals(1, activeListeners)
+        assertEquals(listOf(3000L), intervals)
+
+        val fastJob = launch(Dispatchers.Unconfined) { mux.fixes(1000).collect { fastReceived += it } }
+        assertEquals("should still have only one OS listener", 1, activeListeners)
+        assertEquals(listOf(3000L, 1000L), intervals)
+
+        val p = LatLon(35.3, -83.9)
+        emit!!.invoke(Fix(p, 5.0, 10.0, null, 1000L))
+        emit!!.invoke(Fix(p, 5.0, 10.0, null, 2000L))
+        emit!!.invoke(Fix(p, 5.0, 10.0, null, 3000L))
+        emit!!.invoke(Fix(p, 5.0, 10.0, null, 4000L))
+        assertEquals(4, fastReceived.size)
+        assertEquals(2, slowReceived.size)
+
+        fastJob.cancel()
+        assertEquals("downgrades back to 3000 ms listener", 1, activeListeners)
+        assertEquals(listOf(3000L, 1000L, 3000L), intervals)
+
+        slowJob.cancel()
+        assertEquals("unregisters when last collector leaves", 0, activeListeners)
+    }
+
+    @Test fun `offline map ignores 404, allows retryable errors until stall timeout, and fails on terminal errors`() {
+        assertNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_NOT_FOUND, "404", 60_000L, isOnline = true))
+        assertNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_SERVER, "503", 10_000L, isOnline = true))
+        assertNull(OfflineMap.offlineErrorMessage(OfflineMap.REASON_RATE_LIMIT, "429", 10_000L, isOnline = true))
+        assertNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "timeout", 10_000L, isOnline = true))
+        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_SERVER, "503", OfflineMap.STALL_TIMEOUT_MILLIS, isOnline = true))
+        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "timeout", OfflineMap.STALL_TIMEOUT_MILLIS, isOnline = true))
+        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_CONNECTION, "offline", 0L, isOnline = false))
+        assertNotNull(OfflineMap.offlineErrorMessage(OfflineRegionError.REASON_OTHER, "disk full", 0L, isOnline = true))
     }
 
     @Test fun `a saved drive keeps its route until the drive changes`() {
