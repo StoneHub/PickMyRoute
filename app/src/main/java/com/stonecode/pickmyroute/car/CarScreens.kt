@@ -120,7 +120,9 @@ private fun roadsOf(drive: Drive) = when (drive.roads.size) {
 class LookScreen(private val car: CarSession, private val drive: Drive) : Screen(car.carContext) {
     private var route: Route? = null
     private var trouble: String? = null
-    private var job: Job? = null
+    private var findJob: Job? = null
+    private var refreshJob: Job? = null
+    private var driveJob: Job? = null
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -132,12 +134,22 @@ class LookScreen(private val car: CarSession, private val drive: Drive) : Screen
     }
 
     private fun find() {
-        if (job?.isActive == true) return
+        if (findJob?.isActive == true) return
+        refreshJob?.cancel()
         trouble = null
-        job = lifecycleScope.launch {
+        findJob = lifecycleScope.launch {
             try {
+                // Offline-first: show the kept route immediately without waiting on GPS or Valhalla.
+                val kept = car.app.keptRoute(drive)
+                if (kept != null) {
+                    route = kept
+                    car.looking = drive to kept
+                    invalidate()
+                    refreshFromHereIfNeeded(kept)
+                    return@launch
+                }
                 val here = withTimeoutOrNull(8000) { car.here.filterNotNull().first() }
-                route = car.app.routeFor(drive, here)
+                route = car.app.routeFor(drive, here, preferKept = false)
                 car.looking = drive to route
             } catch (e: CancellationException) {
                 throw e
@@ -148,10 +160,25 @@ class LookScreen(private val car: CarSession, private val drive: Drive) : Screen
         }
     }
 
+    private fun refreshFromHereIfNeeded(kept: Route) {
+        if (drive.start != null || !car.app.network.online) return
+        refreshJob?.cancel()
+        refreshJob = lifecycleScope.launch {
+            val here = car.here.value ?: withTimeoutOrNull(8000) { car.here.filterNotNull().first() } ?: return@launch
+            if (kept.line.nearest(here).off < 80) return@launch
+            val fresh = car.app.freshRoute(drive, here) ?: return@launch
+            if (driveJob?.isActive == true) return@launch
+            route = fresh
+            car.looking = drive to fresh
+            invalidate()
+        }
+    }
+
     private fun go(route: Route) {
         val here = car.here.value ?: return CarToast.makeText(carContext, "Waiting for GPS", CarToast.LENGTH_SHORT).show()
-        if (job?.isActive == true) return
-        job = lifecycleScope.launch {
+        if (driveJob?.isActive == true) return
+        refreshJob?.cancel()
+        driveJob = lifecycleScope.launch {
             // CarSession opens the driving screen once the drive is on.
             if (!car.app.drive(drive, route, here)) CarToast.makeText(carContext, "No route from here. Head for the line on the map.", CarToast.LENGTH_LONG).show()
         }

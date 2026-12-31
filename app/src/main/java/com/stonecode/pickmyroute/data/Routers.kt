@@ -21,11 +21,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 private val NO_ROAD = setOf(170, 171, 442)
 
 /** The public OpenStreetMap server. */
-class WebRouter(private val http: OkHttpClient) : Router {
+class WebRouter(
+    private val http: OkHttpClient,
+    private val online: () -> Boolean = { true },
+) : Router {
     private val oneAtATime = Mutex()
 
     override suspend fun route(request: JsonObject): JsonObject = withContext(Dispatchers.IO) {
+        if (!online()) throw RouteFailed("Finding a new route needs a signal")
         oneAtATime.withLock {
+            if (!online()) throw RouteFailed("Finding a new route needs a signal")
             val call = Request.Builder().url("https://valhalla1.openstreetmap.de/route")
                 .header("X-Client-Id", "pickmyroute")
                 .post(request.toString().toRequestBody("application/json".toMediaType())).build()
